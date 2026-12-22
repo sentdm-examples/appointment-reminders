@@ -3,12 +3,14 @@ import pg from 'pg';
 import {
   type Appointment,
   type AppointmentStatus,
+  DuplicateActiveSlotError,
   EVENT_RETENTION_MS,
   type NewAppointment,
   PhoneLimitError,
   type Row,
   SlotTakenError,
   type Store,
+  duplicateActiveSlotMessage,
   isUniqueViolation,
   statusGuard,
   toAppointment,
@@ -40,7 +42,6 @@ const SCHEMA = `
   CREATE INDEX IF NOT EXISTS appointments_phone ON appointments (phone);
   CREATE INDEX IF NOT EXISTS appointments_reminder ON appointments (reminder_message_id);
   CREATE INDEX IF NOT EXISTS appointments_confirmation ON appointments (confirmation_message_id);
-  CREATE UNIQUE INDEX IF NOT EXISTS appointments_active_slot ON appointments (starts_at) WHERE status <> 'cancelled';
   CREATE TABLE IF NOT EXISTS seen_events (id TEXT PRIMARY KEY, seen_at TEXT);
 `;
 
@@ -59,6 +60,14 @@ export class PostgresStore implements Store {
     const store = new PostgresStore(pool);
     await pool.query(SCHEMA);
     await pool.query('DELETE FROM seen_events WHERE seen_at < $1', [new Date(Date.now() - EVENT_RETENTION_MS).toISOString()]);
+    const { rows: duplicates } = await pool.query<{ starts_at: string; n: string }>(
+      "SELECT starts_at, COUNT(*) AS n FROM appointments WHERE status <> 'cancelled' GROUP BY starts_at HAVING COUNT(*) > 1",
+    );
+    if (duplicates.length > 0) {
+      await pool.end();
+      throw new DuplicateActiveSlotError(duplicateActiveSlotMessage(duplicates.map((d) => ({ starts_at: d.starts_at, n: Number(d.n) }))));
+    }
+    await pool.query("CREATE UNIQUE INDEX IF NOT EXISTS appointments_active_slot ON appointments (starts_at) WHERE status <> 'cancelled'");
     return store;
   }
 

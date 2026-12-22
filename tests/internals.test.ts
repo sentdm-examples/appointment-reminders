@@ -10,7 +10,7 @@ import { ConfigError, loadConfig } from '../src/config';
 import { clientAddress } from '../src/http';
 import { createSentMessenger } from '../src/messenger';
 import { createRateLimiter } from '../src/rate-limit';
-import { SlotTakenError, type NewAppointment } from '../src/store';
+import { DuplicateActiveSlotError, SlotTakenError, type NewAppointment } from '../src/store';
 import { SqliteStore } from '../src/sqlite-store';
 import { baseEnv, openTestStore, quietConsole } from './helpers';
 
@@ -118,6 +118,44 @@ describe('store', () => {
       const second = new SqliteStore(path);
       assert.equal((await second.get(created.id))?.name, 'Dana Lee');
       await second.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('a fresh database gets the confirmation index', async () => {
+    const store = new SqliteStore(':memory:');
+    const db = (store as unknown as { db: DatabaseSync }).db;
+    const names = (db.prepare('PRAGMA index_list(appointments)').all() as unknown as { name: string }[]).map((i) => i.name);
+    assert.ok(names.includes('appointments_confirmation'));
+    await store.close();
+  });
+
+  test('opening a database that already holds two active bookings for the same slot fails with a message naming the slot', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reminders-'));
+    try {
+      const path = join(dir, 'dup.db');
+      const startsAt = '2030-06-01T10:00:00.000Z';
+      const seed = new DatabaseSync(path);
+      seed.exec('CREATE TABLE appointments (id TEXT PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL, starts_at TEXT NOT NULL, status TEXT NOT NULL, reminder_message_id TEXT, reminder_status TEXT, created_at TEXT NOT NULL); CREATE TABLE seen_events (id TEXT PRIMARY KEY);');
+      const insert = seed.prepare("INSERT INTO appointments (id, name, phone, starts_at, status, created_at) VALUES (?, ?, ?, ?, 'scheduled', ?)");
+      insert.run('1', 'Dana Lee', '+14155550100', startsAt, '2026-01-01T00:00:00.000Z');
+      insert.run('2', 'Chris Diaz', '+14155550101', startsAt, '2026-01-01T00:00:00.000Z');
+      seed.close();
+
+      assert.throws(
+        () => new SqliteStore(path),
+        (err: unknown) => err instanceof DuplicateActiveSlotError && err.message.includes(startsAt) && err.message.includes('2 appointments'),
+      );
+
+      // A cancelled duplicate does not block startup, and the index exists once the active duplicate is gone.
+      const fixed = new DatabaseSync(path);
+      fixed.prepare("UPDATE appointments SET status = 'cancelled' WHERE id = ?").run('2');
+      fixed.close();
+      const store = new SqliteStore(path);
+      const names = (store as unknown as { db: DatabaseSync }).db.prepare('PRAGMA index_list(appointments)').all() as unknown as { name: string }[];
+      assert.ok(names.some((i) => i.name === 'appointments_active_slot'));
+      await store.close();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

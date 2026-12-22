@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
-import { type Appointment, type AppointmentStatus, EVENT_RETENTION_MS, type NewAppointment, PhoneLimitError, type Row, SlotTakenError, type Store, isUniqueViolation, statusGuard, toAppointment } from './store';
+import { type Appointment, type AppointmentStatus, DuplicateActiveSlotError, EVENT_RETENTION_MS, type NewAppointment, PhoneLimitError, type Row, SlotTakenError, type Store, duplicateActiveSlotMessage, isUniqueViolation, statusGuard, toAppointment } from './store';
 
 const COLUMNS: Record<string, string> = {
   service: 'TEXT',
@@ -48,6 +48,7 @@ export class SqliteStore implements Store {
         this.db.exec(`ALTER TABLE appointments ADD COLUMN ${column} ${type}`);
       }
     }
+    this.db.exec('CREATE INDEX IF NOT EXISTS appointments_confirmation ON appointments (confirmation_message_id)');
 
     const eventColumns = (this.db.prepare('PRAGMA table_info(seen_events)').all() as unknown as { name: string }[]).map((c) => c.name);
     if (!eventColumns.includes('seen_at')) {
@@ -55,11 +56,14 @@ export class SqliteStore implements Store {
     }
     this.db.prepare('DELETE FROM seen_events WHERE seen_at < ?').run(new Date(Date.now() - EVENT_RETENTION_MS).toISOString());
 
-    try {
-      this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS appointments_active_slot ON appointments (starts_at) WHERE status != 'cancelled'");
-    } catch {
-      console.warn('Warning: the database already holds two active appointments at the same time, so the one-booking-per-slot guard is off. Cancel one of them and restart.');
+    const duplicates = this.db
+      .prepare("SELECT starts_at, COUNT(*) AS n FROM appointments WHERE status != 'cancelled' GROUP BY starts_at HAVING COUNT(*) > 1")
+      .all() as unknown as { starts_at: string; n: number }[];
+    if (duplicates.length > 0) {
+      this.db.close();
+      throw new DuplicateActiveSlotError(duplicateActiveSlotMessage(duplicates));
     }
+    this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS appointments_active_slot ON appointments (starts_at) WHERE status != 'cancelled'");
   }
 
   async create(input: NewAppointment, maxUpcomingForPhone?: number): Promise<Appointment> {

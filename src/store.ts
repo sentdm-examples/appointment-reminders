@@ -5,6 +5,8 @@ export class SlotTakenError extends Error {}
 
 export class PhoneLimitError extends Error {}
 
+export class DuplicateActiveSlotError extends Error {}
+
 export type AppointmentStatus = 'scheduled' | 'confirmed' | 'reschedule_requested' | 'cancelled';
 
 export interface Appointment {
@@ -84,6 +86,9 @@ export const EVENT_RETENTION_MS = 30 * 24 * 60 * 60_000;
 
 export const isUniqueViolation = (err: unknown) =>
   err instanceof Error && (err.message.includes('UNIQUE') || (err as { code?: string }).code === '23505');
+
+export const duplicateActiveSlotMessage = (rows: { starts_at: string; n: number }[]) =>
+  `Cannot start: the database already holds more than one active appointment at the same time. Cancel one appointment in each of these slots, then restart: ${rows.map((r) => `${r.starts_at} (${r.n} appointments)`).join(', ')}`;
 
 export const toAppointment = (row: Row): Appointment => ({
   id: row.id,
