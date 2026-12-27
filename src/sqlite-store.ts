@@ -138,12 +138,12 @@ export class SqliteStore implements Store {
 
   async setReminder(id: string, messageId: string): Promise<void> {
     this.db
-      .prepare("UPDATE appointments SET reminder_message_id = ?, reminder_status = 'queued', reminder_channel = NULL WHERE id = ?")
+      .prepare("UPDATE appointments SET reminder_message_id = ?, reminder_status = 'queued', reminder_channel = NULL, reminder_reason = NULL WHERE id = ?")
       .run(messageId, id);
   }
 
   async setConfirmation(id: string, messageId: string): Promise<void> {
-    this.db.prepare("UPDATE appointments SET confirmation_message_id = ?, confirmation_status = 'queued' WHERE id = ?").run(messageId, id);
+    this.db.prepare("UPDATE appointments SET confirmation_message_id = ?, confirmation_status = 'queued', confirmation_channel = NULL, confirmation_reason = NULL WHERE id = ?").run(messageId, id);
   }
 
   async reschedule(id: string, startsAt: string, reminderLeadMinutes: number): Promise<void> {
