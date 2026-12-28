@@ -251,6 +251,63 @@ describe('staff cancel', () => {
   });
 });
 
+describe('the delivery details of a replaced text', () => {
+  const failed = (id: string | null) => ({ field: 'message', event: 'message.failed', payload: { message_id: id, channel: 'whatsapp', reason: 'Recipient unreachable' } });
+  const delivered = (id: string | null) => ({ field: 'message', event: 'message.delivered', payload: { message_id: id } });
+
+  test('a reschedule notice does not keep the channel and the failure reason of the confirmation', async () => {
+    const h = await createHarness();
+    const booked = (await h.book()).body;
+    await h.webhook(failed((await h.store.get(booked.id))!.confirmationMessageId));
+    assert.equal((await h.store.get(booked.id))!.confirmationReason, 'Recipient unreachable');
+
+    const moved = await reschedule(h, booked.id, { startsAt: h.slot(4, 20) });
+    assert.equal(moved.body.confirmationStatus, 'queued');
+    assert.equal(moved.body.confirmationChannel, null);
+    assert.equal(moved.body.confirmationReason, null);
+
+    await h.webhook(delivered(moved.body.confirmationMessageId));
+    const row = (await h.call('GET', '/api/admin/appointments')).body[0];
+    assert.equal(row.confirmationStatus, 'delivered');
+    assert.equal(row.confirmationReason, null);
+  });
+
+  test('a new reminder does not keep the failure reason of the old one', async () => {
+    const h = await createHarness();
+    const booked = (await h.book()).body;
+    await h.webhook(failed((await h.store.get(booked.id))!.reminderMessageId));
+    assert.equal((await h.store.get(booked.id))!.reminderReason, 'Recipient unreachable');
+
+    const moved = await reschedule(h, booked.id, { startsAt: h.slot(4, 20) });
+    assert.equal(moved.body.reminderStatus, 'queued');
+    assert.equal(moved.body.reminderChannel, null);
+    assert.equal(moved.body.reminderReason, null);
+  });
+
+  test('a cancellation notice does not keep the channel and the failure reason of the confirmation', async () => {
+    const h = await createHarness();
+    const booked = (await h.book()).body;
+    await h.webhook(failed((await h.store.get(booked.id))!.confirmationMessageId));
+
+    const cancelled = await cancel(h, booked.id);
+    assert.equal(cancelled.body.confirmationStatus, 'queued');
+    assert.equal(cancelled.body.confirmationChannel, null);
+    assert.equal(cancelled.body.confirmationReason, null);
+  });
+
+  test('a failed notice keeps the details of the text it did not replace', async () => {
+    const h = await createHarness();
+    const booked = (await h.book()).body;
+    const before = (await h.store.get(booked.id))!;
+    await h.webhook(failed(before.confirmationMessageId));
+    h.messenger.failSend.add('reschedule');
+
+    const moved = await reschedule(h, booked.id, { startsAt: h.slot(4, 20) });
+    assert.equal(moved.body.confirmationMessageId, before.confirmationMessageId);
+    assert.equal(moved.body.confirmationReason, 'Recipient unreachable');
+  });
+});
+
 describe('status polling', () => {
   test('the admin list picks up statuses from Sent and survives a polling failure', async () => {
     const h = await createHarness();

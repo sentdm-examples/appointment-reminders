@@ -148,11 +148,11 @@ export class PostgresStore implements Store {
   }
 
   async setReminder(id: string, messageId: string): Promise<void> {
-    await this.pool.query("UPDATE appointments SET reminder_message_id = $1, reminder_status = 'queued', reminder_channel = NULL WHERE id = $2", [messageId, id]);
+    await this.pool.query("UPDATE appointments SET reminder_message_id = $1, reminder_status = 'queued', reminder_channel = NULL, reminder_reason = NULL WHERE id = $2", [messageId, id]);
   }
 
   async setConfirmation(id: string, messageId: string): Promise<void> {
-    await this.pool.query("UPDATE appointments SET confirmation_message_id = $1, confirmation_status = 'queued' WHERE id = $2", [messageId, id]);
+    await this.pool.query("UPDATE appointments SET confirmation_message_id = $1, confirmation_status = 'queued', confirmation_channel = NULL, confirmation_reason = NULL WHERE id = $2", [messageId, id]);
   }
 
   async reschedule(id: string, startsAt: string, reminderLeadMinutes: number): Promise<void> {
